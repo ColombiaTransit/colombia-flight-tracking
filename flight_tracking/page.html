@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Colombia flight tracking</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#17212b;--dim:#5b6875;--line:#d5dce3;--land:#e3e9e4;--edge:#9aa9a0;--on:#0b6bcb;--off:#8a94a0;--bad:#b3261e;--good:#1a7f45}
+@media(prefers-color-scheme:dark){:root{--bg:#11161b;--card:#1a2129;--ink:#e8edf2;--dim:#9aa7b4;--line:#2d3742;--land:#25302b;--edge:#5d6f65;--on:#62aef7;--off:#8a97a5;--bad:#ff8a80;--good:#63cf8f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header,main,footer{max-width:1200px;margin:auto;padding:12px 16px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 8px}
+header p,footer,.dim{color:var(--dim);margin:2px 0;font-size:13px}
+main{display:grid;gap:16px;grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+svg{display:block;width:100%;height:auto}
+.land{fill:var(--land);stroke:var(--edge);stroke-width:.06}
+.plane{fill:var(--off)}.plane.scheduled{fill:var(--on)}
+text{font-size:.3px;fill:var(--ink)}
+.scroll{overflow:auto;max-height:420px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--dim);position:sticky;top:0;background:var(--card)}
+.n{text-align:right}.bad{color:var(--bad)}.good{color:var(--good)}
+a{color:var(--on)}.right{display:grid;gap:16px;align-content:start;grid-template-columns:minmax(0,1fr)}
+</style>
+<header><h1>Colombia flight tracking</h1><p id="state">Loading…</p></header>
+<main>
+<section><h2>Over Colombia now</h2><svg id="map" role="img" aria-label="Map of Colombia with aircraft"></svg>
+<p class="dim">Blue: on a scheduled domestic flight. Grey: other aircraft.</p></section>
+<div class="right">
+<section><h2>Coverage today</h2><div class="scroll"><table id="coverage"></table></div>
+<p class="dim">Of the flights that should have landed while the source was working. A cancelled flight counts as not seen.</p></section>
+<section><h2>Scheduled flights in view</h2><div class="scroll"><table id="flights"></table></div></section>
+</div></main>
+<footer><p id="sources"></p><p><a href="flights.csv">flights.csv</a> · <a href="report.json">report.json</a> · <a href="aircraft.geojson">aircraft.geojson</a> · <a href="metrics">metrics</a></p></footer>
+<script>
+const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
+const get=u=>fetch(u).then(r=>{if(!r.ok)throw Error(r.status);return r.json()});
+const svg=(tag,at)=>{const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);return e};
+const clock=t=>new Date(t*1000).toLocaleTimeString('en-GB',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'});
+function table(el,head,rows){
+  const tr=(cells,tag)=>{const r=document.createElement('tr');for(const c of cells){const d=document.createElement(tag),[t,k]=Array.isArray(c)?c:[c,''];d.textContent=t;d.className=k;r.append(d)}return r};
+  el.replaceChildren(tr(head,'th'),...rows.map(r=>tr(r,'td')))}
+const map=$('map');map.setAttribute('viewBox','-82.5 -14 16 18.6');
+const planes=svg('g',{});
+get('outline.json').then(o=>{
+  map.append(svg('path',{class:'land',d:'M'+o.mainland.map(p=>p[0]+' '+-p[1]).join('L')+'Z'}));
+  for(const p of o.islands)map.append(svg('circle',{class:'land',cx:p[0],cy:-p[1],r:.1}));
+  map.append(planes)});
+async function live(){
+  try{
+    const [data,health]=await Promise.all([get('aircraft.json'),get('health')]);
+    planes.replaceChildren();
+    for(const p of data.aircraft){
+      const g=svg('g',{transform:`translate(${p.lon} ${-p.lat})`});
+      const dart=svg('path',{class:'plane'+(p.flight?' scheduled':''),d:'M0 -.2L.13 .16L0 .08L-.13 .16Z',transform:`rotate(${p.track||0})`});
+      const title=svg('title',{});title.textContent=[p.callsign||p.hex,p.flight&&`${p.flight} ${p.origin}–${p.destination}`,p.on_ground?'on the ground':p.altitude_ft!=null&&p.altitude_ft+' ft',p.type].filter(Boolean).join(' · ');
+      g.append(dart,title);planes.append(g)}
+    const flights=data.aircraft.filter(p=>p.flight);
+    table($('flights'),['Flight','Route','Scheduled','Callsign',['Altitude','n'],'Match'],flights.length?flights.map(p=>
+      [p.flight,`${p.origin} → ${p.destination}`,`${clock(p.departure)}–${clock(p.arrival)}`,p.callsign,[p.on_ground?'ground':p.altitude_ft==null?'':p.altitude_ft.toLocaleString('en')+' ft','n'],p.method==='number'?'certain':'probable']):[['None right now']]);
+    const s=Object.entries(health.sources).map(([n,v])=>`${n}: ${v.ok?v.aircraft+' aircraft at '+clock(v.last_success):v.last_error||'waiting'}`);
+    $('state').textContent=s.join(' · ')+' (Bogotá time)'+(health.schedule?'':' · NO SCHEDULE LOADED');
+    $('sources').replaceChildren('Positions: ',...data.attribution.flatMap((a,i)=>{const l=document.createElement('a');l.href=a.url;l.textContent=a.text;return i?[', ',l]:[l]}));
+  }catch(e){$('state').textContent='Could not load the data, trying again…'}}
+async function coverage(){
+  try{
+    const r=await get('report.json'),pct=(a,b)=>b?Math.round(100*a/b)+'%':'–',rows=[];
+    for(const [n,s] of Object.entries(r.sources)){
+      const line=(name,v)=>[name,[v.measured,'n'],[v.seen,'n'],[pct(v.seen,v.measured),'n'],[pct(v.seen,v.seen_by_any),'n']];
+      rows.push(line(n,s.total),...Object.entries(s.airlines).sort().map(([a,v])=>line('\u2003'+a,v)))}
+    table($('coverage'),['Source',['Measured','n'],['Seen','n'],['Of schedule','n'],['Of seen by any','n']],rows);
+  }catch(e){}}
+live();coverage();setInterval(live,30000);setInterval(coverage,120000);
+</script>
+</html>
