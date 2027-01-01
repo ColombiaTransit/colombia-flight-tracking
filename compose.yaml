@@ -1,0 +1,33 @@
+# Flight tracking monitor. Runs next to OpenTripPlanner on the same Docker host and reads the
+# flights feed that OTP serves (read-only). Writes only to its own volume.
+services:
+  flight-tracking:
+    image: ghcr.io/colombiatransit/colombia-flight-tracking:latest
+    container_name: flight-tracking
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      # For the trial all three sources; adsb.fi and OpenSky are for non-commercial use only.
+      SOURCES: ${SOURCES:-adsb.lol,adsb.fi,opensky}
+      OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
+      OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
+      GTFS_PATH: /otp/graphs/current/gtfs/vuelos.gtfs.zip
+    ports:
+      - "8090:8090"   # map page; no login, so keep it inside your own network
+    volumes:
+      - data:/data
+      - otp-data:/otp:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    logging:
+      options: {max-size: 5m, max-file: "3"}
+
+volumes:
+  data:
+    name: flight-tracking-data
+  otp-data:
+    name: ${OTP_DATA_VOLUME:-otp-colombia-data}
+    external: true
